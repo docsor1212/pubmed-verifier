@@ -4714,5 +4714,59 @@ class TestV7200(_Reset):
                       "the FAQ dedup pointer is in place")
 
 
+class TestV7300(_Reset):
+    """v7.3.0 (skill_eval_7 marathon): rc-semantics family — a bare
+    SUBMISSION READY requires every citation decided. Scanned-404 suspects
+    (P1-3/F1-2) and partial entries (F1-3) previously left the readiness
+    line green and the exit code at 0."""
+
+    def test_suspect_counts_and_readiness_block(self):
+        # readiness: partial and suspects are problems; existence-only
+        # unknowns keep the disclosed-READY semantics (v2.7.0)
+        ready, line = vp.readiness_summary({"invalid": 0, "mismatch": 0,
+                                            "retracted": 0, "doi_splice": 0,
+                                            "network_errors": 0, "partial": 1})
+        self.assertFalse(ready)
+        self.assertIn("1 partial (needs review)", line)
+        ready2, line2 = vp.readiness_summary({"invalid": 0, "mismatch": 0,
+                                              "retracted": 0, "doi_splice": 0,
+                                              "network_errors": 0, "suspect": 2})
+        self.assertFalse(ready2)
+        self.assertIn("2 unresolved suspect(s)", line2)
+        ready3, line3 = vp.readiness_summary({"invalid": 0, "mismatch": 0,
+                                              "retracted": 0, "doi_splice": 0,
+                                              "network_errors": 0, "unknown": 4})
+        self.assertTrue(ready3, "existence-only unknowns stay disclosed-READY")
+        self.assertIn("existence-checked only", line3)
+
+    def test_all_suspect_batch_exits_2(self):
+        # P1-3 acceptance: a scanned 404-only document must NOT exit 0 —
+        # nothing reached a verdict = could-not-verify (rc=2). The explicit
+        # --dois form of the same DOI grades invalid (user-asserted) = rc=1.
+        import subprocess, sys, tempfile
+        root = Path(__file__).resolve().parent.parent
+        cli = str(root / "scripts" / "verify_pmids.py")
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "only_fake.md"
+            src.write_text("only fake: https://doi.org/10.7777/fakejournal.2026.000099\n",
+                           encoding="utf-8")
+            r = subprocess.run([sys.executable, cli, "--source", str(src),
+                                "--no-cache"],
+                               capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 2,
+                         f"scanned 404-only batch = could-not-verify, got rc={r.returncode}")
+        self.assertIn("NOT SUBMISSION-READY", r.stdout + r.stderr)
+        r1 = subprocess.run([sys.executable, cli, "--dois",
+                             "10.7777/fakejournal.2026.000099", "--no-cache"],
+                            capture_output=True, text=True, timeout=90)
+        self.assertEqual(r1.returncode, 1,
+                         "explicit 404 = invalid (user-asserted) = rc=1")
+        r2 = subprocess.run([sys.executable, cli, "--pmids", "31018962",
+                             "--no-cache"],
+                            capture_output=True, text=True, timeout=90)
+        self.assertEqual(r2.returncode, 0,
+                         "existence-only scans keep rc=0 (no false accusation)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
